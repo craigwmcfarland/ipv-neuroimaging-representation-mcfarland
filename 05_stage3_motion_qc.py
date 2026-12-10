@@ -6,7 +6,7 @@ output: tables/supp_table3_thresholds.csv; tables/supp_table4_excluded_sample.cs
 """
 import os
 import numpy as np, pandas as pd
-from scipy.stats import fisher_exact, spearmanr
+from scipy.stats import fisher_exact, spearmanr, mannwhitneyu
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "data")
@@ -37,6 +37,23 @@ def haldane_or(a, b, c, e):
     orr = (A*E)/(B*C); se = np.sqrt(1/A + 1/B + 1/C + 1/E)
     return orr, float(np.exp(np.log(orr)-1.96*se)), float(np.exp(np.log(orr)+1.96*se))
 
+SEED, NBOOT = 0, 5000
+
+def hedges_g(a, b):
+    a, b = np.asarray(a, float), np.asarray(b, float); na, nb = len(a), len(b)
+    sp = np.sqrt(((na-1)*a.var(ddof=1) + (nb-1)*b.var(ddof=1)) / (na+nb-2))
+    return (a.mean()-b.mean())/sp * (1 - 3/(4*(na+nb)-9))
+
+def boot_ci(a, b, n=NBOOT, seed=SEED):
+    a, b = np.asarray(a, float), np.asarray(b, float); rng = np.random.default_rng(seed)
+    return np.nanpercentile([hedges_g(rng.choice(a, len(a), True), rng.choice(b, len(b), True))
+                             for _ in range(n)], [2.5, 97.5])
+
+def cont(name, a, b):
+    a = pd.Series(a).dropna().values.astype(float); b = pd.Series(b).dropna().values.astype(float)
+    g = hedges_g(a, b); lo, hi = boot_ci(a, b); p = mannwhitneyu(a, b, alternative="two-sided")[1]
+    print(f"  {name:<46}{a.mean():.3f} vs {b.mean():.3f}   g = {g:+.2f} [{lo:+.2f}, {hi:+.2f}]   P = {p:.3f}   n {len(a)}/{len(b)}")
+
 def prop(name, a, b, c, e, quiet=False):
     _, p = fisher_exact([[a, b], [c, e]])
     orr, lo, hi = haldane_or(a, b, c, e)
@@ -48,7 +65,7 @@ def prop(name, a, b, c, e, quiet=False):
     return d
 
 
-mot = datasets()["mot"]
+D = datasets(); mot = D["mot"]
 header(f"05  STAGE 3 - MOTION QUALITY CONTROL (rsfMRI, n = {len(mot)})")
 R = {}
 fd, inj = mot.mean_fd_mm, mot.ipv_bi_count
@@ -135,3 +152,33 @@ R["motion"]["sweep"] = dict(t_max=float(g[k]), gap_max=float(gap[k]), hi_at_max=
 print(f"\n  Threshold sweep (Figure 4B): gap between groups largest at {g[k]:.3f} mm "
       f"({rh[k]:.0f}% vs {rl[k]:.0f}%); gap of 35 points or more from {wide[0]:.3f} to {wide[-1]:.3f} mm")
 
+# Scanner software, scan date and symptoms (motion variables "scanner_software" and "scan_date")
+print("\n  Head motion by scanner software period and scan date")
+m = mot.sort_values("participant_id").reset_index(drop=True)
+print(f"    scanned on syngo MR E11: {int((m.scanner_software == 'E11').sum())}; XA30: {int((m.scanner_software == 'XA30').sum())}")
+cont("Mean FD, XA30 vs E11", m.loc[m.scanner_software == "XA30", "mean_fd_mm"], m.loc[m.scanner_software == "E11", "mean_fd_mm"])
+rho, p = spearmanr(pd.to_datetime(m.scan_date).map(pd.Timestamp.toordinal), m.mean_fd_mm)
+print(f"    mean FD vs scan date: Spearman rho = {rho:+.2f}, P = {p:.2f}")
+print("\n  Head motion and symptoms")
+coh, nsi = D["coh"], D["nsi"].copy()
+it = [f"nsi{i}" for i in range(1, 23)]
+nsi["nsi_total"] = np.where(nsi[it].notna().sum(axis=1) >= 18, nsi[it].sum(axis=1), np.nan)
+f = m.merge(coh, on="participant_id", how="left", suffixes=("", "_coh")).merge(nsi[["participant_id", "nsi_total"]], on="participant_id", how="left")
+for v in ["ptsd_pcl5", "depression_phq9", "anxiety_gad7", "nsi_total"]:
+    x = f[[v, "mean_fd_mm"]].dropna(); rho, p = spearmanr(x[v], x.mean_fd_mm)
+    print(f"    mean FD vs {v}: Spearman rho = {rho:+.2f}, P = {p:.3f}, n = {len(x)}")
+
+# Exclusion when brain injuries from all causes are counted (cohort variable "nonpartner_bi_count")
+print("\n  Ten or more brain injuries from all causes")
+ex20 = f.mean_fd_mm > 0.20
+allc = (num(f.ipv_bi_count) + num(f.nonpartner_bi_count)) >= 10
+prop("Excluded at 0.20 mm: all-cause BIs >= 10 vs fewer", int((allc & ex20).sum()), int((allc & ~ex20).sum()),
+     int((~allc & ex20).sum()), int((~allc & ~ex20).sum()))
+
+# NSI sensory and vestibular items by ten or more partner-inflicted BIs (enrolled cohort)
+print("\n  NSI sensory and vestibular items, ten or more partner-inflicted BIs vs fewer (enrolled cohort)")
+q = coh[["participant_id", "ipv_bi_count"]].sort_values("participant_id").merge(D["nsi"], on="participant_id", how="left")
+hiq = num(q.ipv_bi_count) >= 10
+for col, lab in [("nsi7", "sensitivity to light"), ("nsi1", "dizziness"), ("nsi2", "loss of balance"),
+                 ("nsi9", "sensitivity to noise")]:
+    cont(f"NSI {lab} ({col})", q.loc[hiq, col], q.loc[~hiq, col])

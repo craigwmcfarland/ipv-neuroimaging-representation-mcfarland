@@ -1,12 +1,12 @@
 """
 ---
 title: "Stage 2: participation in neuroimaging"
-output: tables/supp_table1_participation.csv
+output: tables/supp_table1_participation.csv; tables/supp_table7_recruitment_source.csv
 ---
 """
 import os
 import numpy as np, pandas as pd
-from scipy.stats import fisher_exact, mannwhitneyu
+from scipy.stats import fisher_exact, mannwhitneyu, chi2_contingency
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "data")
@@ -83,8 +83,8 @@ def prop(name, a, b, c, e, quiet=False):
               f"   OR = {orr:.2f} [{lo:.2f}, {hi:.2f}]   Fisher P = {p:.3f}")
     return d
 
-NSI_SUB = {"vestibular": [1, 2, 3], "somatosensory": [4, 5, 6, 7, 8, 9, 10],
-           "cognitive": [11, 12, 13, 14], "affective": [15, 16, 17, 18, 19, 20, 21, 22]}
+NSI_SUB = {"vestibular": [1, 2, 3], "somatosensory": [4, 5, 6, 7, 8, 9, 10, 11],
+           "cognitive": [13, 14, 15, 16], "affective": [12, 17, 18, 19, 20, 21, 22]}
 
 def participation(D, ids, tag):
     coh, nsi, red, scr, COHORT = D["coh"], D["nsi"], D["red"], D["scr"], D["COHORT"]
@@ -143,12 +143,12 @@ def participation(D, ids, tag):
     rc = r[[f"race___{i}" for i in range(7)]].apply(num)
     r["nonwhite"] = np.where(rc.fillna(0).sum(axis=1) == 0, np.nan, (num(r["race___0"]) == 0).astype(float))
     x, y = r.loc[r.im, "nonwhite"].dropna(), r.loc[~r.im, "nonwhite"].dropna()
-    R[P("minority")] = prop("Non-White race", int(x.sum()), int(len(x) - x.sum()), int(y.sum()), int(len(y) - y.sum()))
+    R[P("minority")] = prop("Race other than White", int(x.sum()), int(len(x) - x.sum()), int(y.sum()), int(len(y) - y.sum()))
     R[P("age")] = cont("Age (years)", *two(c, "age"))
 
-    print("\n  Highest symptom-burden quartile (sum of z-scored PHQ-9, GAD-7, PCL-5; top 25%)")
+    print("\n  Highest symptom-burden quartile (mean of z-scored PHQ-9, GAD-7, PCL-5; top 25%)")
     z = lambda v: (v - v.mean()) / v.std()
-    comb = z(num(c.depression_phq9)) + z(num(c.anxiety_gad7)) + z(num(c.ptsd_pcl5))
+    comb = (z(num(c.depression_phq9)) + z(num(c.anxiety_gad7)) + z(num(c.ptsd_pcl5))) / 3
     q4 = comb >= comb.quantile(0.75)
     a, b_ = int((q4 & c.im).sum()), int((q4 & ~c.im).sum())
     c_, d_ = int((~q4 & c.im).sum()), int((~q4 & ~c.im).sum())
@@ -187,11 +187,11 @@ def supp_table1(R, tag):
     add("Ongoing abuse", P("ongoing"), "or")
     add("Raw partner-inflicted BI count median [IQR]", P("bi_raw"), "delta")
     add("Winsorized at 25 partner-inflicted BI count mean (SD)", P("bi_cap"), "g")
-    add("Strangulation-related BI count", P("strang"), "delta")
+    add("Strangulation-related BI count median [IQR]", P("strang"), "delta")
     add("Childhood maltreatment, CTQ", P("ctq"), "g")
     add("Abuse severity, CASR-SF (past 12 months)", P("cas"), "g")
     add("Years since last IPV brain injury", P("years_since"), "g")
-    add("Non-White race", P("minority"), "or")
+    add("Race other than White", P("minority"), "or")
     add("Age (years)", P("age"), "g")
     add("Highest symptom-burden quartile", P("quartile_by_group"), "or")
     rows = [[c.replace("-", "\u2212") if i == 3 else c for i, c in enumerate(r)] for r in rows]
@@ -206,3 +206,55 @@ c = D["coh"]
 R["fmri.years_since_available"] = int(c.years_since_last_ipv_bi.notna().sum())
 print(f"\n  Years since last IPV BI recorded for {R['fmri.years_since_available']} of {len(c)} enrolled women")
 save_table("supp_table1_participation", supp_table1(R, "fmri"))
+
+# Brain injuries from causes other than a partner (cohort variable "nonpartner_bi_count")
+print("\n  Brain injuries from causes other than a partner")
+c = D["coh"].copy(); c["im"] = c.participant_id.isin(D["FMRI"])
+anynp = num(c.nonpartner_bi_count) > 0
+print(f"    any non-partner BI: {int(anynp.sum())} of {len(c)} ({100*anynp.mean():.1f}%)")
+prop("Any non-partner BI (share of each imaging group)", int((anynp & c.im).sum()), int((~anynp & c.im).sum()),
+     int((anynp & ~c.im).sum()), int((~anynp & ~c.im).sum()))
+
+# Participation by year of screening (cohort variables "screen_year" and "imaging_eligible_at_screening",
+# taken from each woman's linked screening record)
+print("\n  Participation by year of screening")
+y = c.dropna(subset=["screen_year"]).copy(); y["screen_year"] = y.screen_year.astype(int)
+for lbl, d in [("all enrolled women", y), ("enrolled women eligible for imaging at screening",
+                                           y[num(y.imaging_eligible_at_screening) == 1])]:
+    pct = d.groupby("screen_year").im.mean() * 100
+    print(f"    {lbl}: " + ", ".join(f"{k} {v:.0f}%" for k, v in pct.items()) +
+          f"; chi-square P = {chi2_contingency(pd.crosstab(d.screen_year, d.im))[1]:.3g}; "
+          f"n screened 2020-2022 = {int(d.screen_year.isin([2020, 2021, 2022]).sum())}")
+
+# Recruitment source across stages (Supplementary Table 7). Screened and eligible counts use the screening
+# variable "recruitment_source"; enrolled, rsfMRI and retained counts use the source on each woman's linked
+# screening record (cohort variable "recruitment_source"; blank when no screening record is linked).
+print("\n  Recruitment source across stages")
+SOURCES = ["Institutional research platform", "Social media", "Other online",
+           "Shelter, domestic violence agency, or clinician", "Word of mouth or other", "Not recorded",
+           "No linked screening record"]
+scr = D["scr"]; beh, mri = num(scr.remote_study), num(scr.inpersoninclusion)
+S1 = scr[(beh == 1) & mri.isin([0, 1])].copy(); S1["elig"] = num(S1.inpersoninclusion) == 1
+c["src"] = c.recruitment_source.fillna("No linked screening record")
+c = c.merge(D["mot"][["participant_id", "mean_fd_mm"]], on="participant_id", how="left")
+c["retained"] = c.im & (c.mean_fd_mm < 0.20)
+tot = [len(S1), int(S1.elig.sum()), len(c), int(c.im.sum()), int(c.retained.sum())]
+rows7 = []
+for s in SOURCES:
+    a_, e_ = S1[S1.recruitment_source == s], c[c.src == s]
+    v = [len(a_), int(a_.elig.sum()), len(e_), int(e_.im.sum()), int(e_.retained.sum())]
+    rows7.append([s] + [f"{x} ({100*x/t:.1f})" for x, t in zip(v, tot)])
+rows7.append(["Total"] + [str(t) for t in tot])
+k = c[~c.src.isin(["Not recorded", "No linked screening record"])]
+print(f"    participation by source (enrolled women with a source): chi-square P = "
+      f"{chi2_contingency(pd.crosstab(k.src, k.im))[1]:.3f}")
+g = c[c.src.isin(["Social media", "Institutional research platform"])]; sm = g.src == "Social media"
+prop("Imaged: social media vs research platform", int((sm & g.im).sum()), int((sm & ~g.im).sum()),
+     int((~sm & g.im).sum()), int((~sm & ~g.im).sum()))
+print(f"    social media share: {100*(S1.recruitment_source == 'Social media').mean():.1f}% of screened women, "
+      f"{100*(c.loc[c.im, 'src'] == 'Social media').mean():.1f}% of women with rsfMRI data")
+sh = c[c.src == "Shelter, domestic violence agency, or clinician"]
+print(f"    referred by a shelter, domestic violence agency, or clinician: {len(sh)} enrolled, {int(sh.im.sum())} imaged")
+save_table("supp_table7_recruitment_source", pd.DataFrame(rows7, columns=[
+    "Recruitment source", "Screened", "Eligible for imaging", "Enrolled", "rsfMRI data", "Retained after QC"]))
+

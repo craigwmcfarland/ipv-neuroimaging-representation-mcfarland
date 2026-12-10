@@ -40,11 +40,3 @@ Stage: Quality control
 Analyses: Head-motion exclusion by partner-inflicted brain injury count at mean framewise displacement thresholds of 0.15, 0.20, and 0.30 mm; injury threshold and leave-one-out sensitivity analyses (Supplementary Tables 3–5); head motion by scanner software period, scan date, and symptom scores; exclusion when brain injuries from all causes are counted; Neurobehavioral Symptom Inventory sensory and vestibular items by cumulative brain injury.
 
 Supplementary Table 6 (types of magnetic-resonance contraindication) was coded by hand from free-text screening notes and is not reproduced by these scripts.
-
-Data files (data/, not included in this repository) and notes on scoring:
-- screening_eligibility.csv also holds recruitment_source (coded from "how did you hear about the study") and screen_year.
-- cohort_measures.csv also holds recruitment_source and screen_year from each woman's linked screening record, imaging_eligible_at_screening, and nonpartner_bi_count (adult and childhood brain injuries from causes other than a partner).
-- fmri_motion.csv also holds scanner_software (syngo MR E11 or XA30) and scan_date.
-- screening_reclassification.csv: three women with no failing screening item recorded were excluded for substance use (reclassified_as = "sud").
-- CTQ item 28 is stored in REDCap under the misspelled field name "ctw28"; 01_score_ctq_casr.py accepts that name so the 25-item total is complete.
-- The combined symptom score is the mean of the z-scored PHQ-9, GAD-7, and PCL-5.

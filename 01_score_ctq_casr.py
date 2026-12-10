@@ -40,6 +40,12 @@ def ctq_columns(df):
         m = re.fullmatch(r"ctq_?(\d{1,2})", c.lower())
         if m and 1 <= int(m.group(1)) <= 28:
             cols[int(m.group(1))] = c
+    # REDCap stores CTQ item 28 under the misspelled field name "ctw28"; without it the
+    # total would silently drop to 24 items, so accept that spelling for item 28.
+    if 28 not in cols:
+        for c in df.columns:
+            if re.fullmatch(r"ctw_?28", c.lower()):
+                cols[28] = c
     missing = [i for i in range(1, 29) if i not in cols]
     if missing:
         sys.exit(f"CTQ items not found in export: {missing}")

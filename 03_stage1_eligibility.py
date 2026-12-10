@@ -1,11 +1,12 @@
 """
 ---
 title: "Stage 1: eligibility for neuroimaging"
-output: tables/supp_table2_ineligibility_reasons.csv
+output: tables/supp_table2_ineligibility_reasons.csv; tables/supp_table8_eligibility_by_year.csv
 ---
 """
 import os
 import numpy as np, pandas as pd
+from scipy.stats import fisher_exact, chi2_contingency
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "data")
@@ -24,6 +25,11 @@ def save_table(name, df):
     os.makedirs(TABLES, exist_ok=True)
     df.to_csv(os.path.join(TABLES, f"{name}.csv"), index=False)
     print(f"  -> table written to tables/{name}.csv")
+
+def haldane_or(a, b, c, e):
+    A, B, C, E = a+.5, b+.5, c+.5, e+.5
+    orr = (A*E)/(B*C); se = np.sqrt(1/A + 1/B + 1/C + 1/E)
+    return orr, float(np.exp(np.log(orr)-1.96*se)), float(np.exp(np.log(orr)+1.96*se))
 
 def datasets():
     d = dict(scr=load("screening_eligibility.csv"), coh=load("cohort_measures.csv"),
@@ -121,3 +127,31 @@ print(f"  Of the {len(ids_cur)} women who failed a retained criterion, {len(ids_
 print(f"  Of the {len(FMRI)} women with rsfMRI data, {stage1['fmri_with_screen']} have a Stage 1 screening "
       f"record and {stage1['fmri_coded_ineligible']} of those were coded ineligible at screening.")
 
+# Eligibility by recruitment source (screening variable "recruitment_source"; Supplementary Table 7)
+print("\n  Imaging eligibility by recruitment source")
+k = S1[S1.recruitment_source != "Not recorded"]
+print(f"    chi-square across sources (records with a source): P = {chi2_contingency(pd.crosstab(k.recruitment_source, elig[k.index]))[1]:.4f}")
+g = S1[S1.recruitment_source.isin(["Social media", "Institutional research platform"])]
+sm, eg = g.recruitment_source == "Social media", elig[g.index]
+a, b, c, d = int((sm & eg).sum()), int((sm & ~eg).sum()), int((~sm & eg).sum()), int((~sm & ~eg).sum())
+orr, lo, hi = haldane_or(a, b, c, d)
+print(f"    social media {a}/{a+b} ({100*a/(a+b):.1f}%) vs institutional research platform {c}/{c+d} "
+      f"({100*c/(c+d):.1f}%): OR = {orr:.2f} [{lo:.2f}, {hi:.2f}], Fisher P = {fisher_exact([[a, b], [c, d]])[1]:.3f}")
+
+# Eligibility by year of screening (screening variable "screen_year"; Supplementary Table 8)
+print("\n  Imaging eligibility by year of screening (records without a date omitted)")
+yr = num(S1.screen_year)
+fail_cur_all = pd.Series(False, index=S1.index); fail_cur_all[ex.index] = fail_cur
+only_hist_all = pd.Series(False, index=S1.index); only_hist_all[ex.index] = only_hist
+rows8 = []
+for y in sorted(yr.dropna().unique()):
+    i = yr == y; ie = i & ~elig
+    rows8.append([int(y), int(i.sum()), f"{int((i & elig).sum())} ({100*(i & elig).sum()/i.sum():.1f})", int(ie.sum()),
+                  int((ie & (num(S1.nomricontraindication) == 0)).sum()), int((ie & (num(S1.geographiclocation) == 0)).sum()),
+                  int((ie & only_hist_all).sum())])
+    print(f"    {int(y)}: {rows8[-1][2]} of {rows8[-1][1]} eligible")
+k = S1[yr.notna()]
+print(f"    chi-square across years: P = {chi2_contingency(pd.crosstab(yr[k.index], elig[k.index]))[1]:.2e}")
+save_table("supp_table8_eligibility_by_year", pd.DataFrame(rows8, columns=[
+    "Year of screening", "Screened", "Eligible for imaging, n (%)", "Ineligible",
+    "Magnetic-resonance contraindication", "Geographic location", "Later dropped criteria"]))

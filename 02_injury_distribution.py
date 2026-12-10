@@ -53,4 +53,3 @@ print(f"    rsfMRI women with ten or more BIs (for contrast): {R['fmri_ten_or_mo
 bands = coh.exposure_band.value_counts()
 R["bands"] = {k: int(v) for k, v in bands.items()}
 print("\n  Exposure bands in the enrolled cohort: " + ", ".join(f"{k}: {v}" for k, v in bands.items()))
-
